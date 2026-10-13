@@ -36,6 +36,7 @@ using namespace std::chrono_literals;
 #define MTRACE(...) do {} while(0)
 #define MINFO(...) do {} while(0)
 #define MWARNING(...) do {} while(0)
+#define MCLOG(...) do {} while(0)
 #define LOG_PRINT_CCONTEXT_L2(...) do {} while(0)
 #define MLOG_P2P_MESSAGE(...) do {} while(0)
 #define MLOG_PEER_STATE(...) do {} while(0)
@@ -133,8 +134,41 @@ int main() {
   Protocol p; p.age(); std::atomic<bool> held{false},release{false};
   std::thread adding([&]{std::lock_guard lock{p.m_sync_lock};held=true;while(!release) std::this_thread::yield();});
   while(!held) std::this_thread::yield();
-  p.poll(); release=true; adding.join();
+  const auto before=p.context.m_sync_idle_watch.since;
+  // Simultaneous peer observations can lose the global lock repeatedly.
+  // They must not erase an already observed period without height progress.
+  for(int i=0;i<8;++i) p.poll();
+  check(p.drops==0 && p.context.m_sync_idle_watch.since==before);
+  release=true; adding.join(); p.poll();
+  check(p.drops==1);
+ }
+ // Definite per-connection activity still resets the watch while another
+ // peer or a block-adder holds the shared lock.
+ for(int change=0;change<5;++change) {
+  Protocol p; p.age(); std::atomic<bool> held{false},release{false};
+  std::thread adding([&]{std::lock_guard lock{p.m_sync_lock};held=true;while(!release) std::this_thread::yield();});
+  while(!held) std::this_thread::yield();
+  if(change==0) p.context.m_last_request_time=std::chrono::steady_clock::now();
+  if(change==1) p.context.m_requested_objects.insert(9);
+  if(change==2) p.m_stopping=true;
+  if(change==3) p.m_no_sync=true;
+  if(change==4) p.context.m_state=cryptonote_connection_context::state_normal;
+  p.check_no_request_sync_idle(p.context);
   check(p.drops==0 && !p.context.m_sync_idle_watch.since);
+  release=true; adding.join();
+ }
+ // A skipped sample never bypasses work/state checks when the lock is available.
+ for(int change=0;change<4;++change) {
+  Protocol p; p.age(); std::atomic<bool> held{false},release{false};
+  std::thread adding([&]{std::lock_guard lock{p.m_sync_lock};held=true;while(!release) std::this_thread::yield();});
+  while(!held) std::this_thread::yield();
+  p.poll(); release=true; adding.join();
+  if(change==0) ++p.m_core.height;
+  if(change==1) p.context.m_last_request_time=std::chrono::steady_clock::now();
+  if(change==2) p.context.m_requested_objects.insert(9);
+  if(change==3) p.m_block_queue.is_empty=false;
+  p.poll(); check(p.drops==0);
+  check(change==0 ? p.context.m_sync_idle_watch.height==101 : !p.context.m_sync_idle_watch.since);
  }
  {
   Protocol p; p.age(); p.context.m_callback_request_count=1; p.kick_idle_peers();
