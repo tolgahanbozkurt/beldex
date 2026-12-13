@@ -880,8 +880,15 @@ namespace cryptonote
     // With the master node list and the name system brought up to date (by the blockchain's init),
     // drop whatever has left the history the database keeps, if it is limited: everything older
     // than it, the first time a database that kept every block is set to keep less.
-    if (!m_blockchain_storage.get_db().is_read_only())
+    if (auto& db = m_blockchain_storage.get_db(); !db.is_read_only())
+    {
+      // Stores the master node list first.  After an unclean shutdown it is brought back up to date
+      // by replaying the blocks after its last stored state, which must not be among the dropped
+      // ones; and it is otherwise only stored every few minutes.
+      if (db.history() && db.history_start() < db.history_window_start() && !m_master_node_list.store(false))
+        MWARNING("Failed to store the master node list before dropping history that is no longer kept");
       CHECK_AND_ASSERT_MES(m_blockchain_storage.drop_history(), false, "Failed to drop history that is no longer kept");
+    }
 
     r = m_miner.init(vm, m_nettype);
     CHECK_AND_ASSERT_MES(r, false, "Failed to initialize miner instance");
