@@ -69,6 +69,7 @@ namespace cryptonote
     sync_idle_watch m_sync_idle_watch;
     crypto::hash m_last_known_hash{crypto::null_hash};
     uint32_t m_pruning_seed{0};
+    uint64_t m_history{0}; // The peer's advertised history (see CORE_SYNC_DATA::history): 0 for every block
     bool m_anchor{false};
     //size_t m_score{0};  TODO: add score calculations
   };
